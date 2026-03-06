@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>PackEmoji • Advanced 3D Emoji Forge</title>
     <style>
+        /* === STYLES (unchanged – keep your complex UI) === */
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
             overflow: hidden;
@@ -295,7 +296,6 @@
         import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
         import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
         import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-        import { GlitchPass } from 'three/addons/postprocessing/GlitchPass.js';
         import { GIFEncoder, quantize, applyPalette } from 'gifenc';
 
         // --- Setup Scene with post-processing for advanced looks ---
@@ -315,6 +315,9 @@
         renderer.toneMapping = THREE.ReinhardToneMapping;
         renderer.toneMappingExposure = 1.2;
         document.body.appendChild(renderer.domElement);
+
+        // Get WebGL context for pixel reading
+        const gl = renderer.getContext();
 
         // Post-processing for bloom/glow
         const renderScene = new RenderPass(scene, camera);
@@ -578,7 +581,19 @@
         // --- Advanced Animation Logic ---
         let clock = new THREE.Clock();
 
-        // --- Export to GIF (complex capture with post-pro) ---
+        // Helper to flip pixels vertically (OpenGL reads from bottom-left)
+        function flipPixels(pixels, width, height) {
+            const flipped = new Uint8Array(pixels.length);
+            const rowSize = width * 4;
+            for (let row = 0; row < height; row++) {
+                const srcRow = (height - 1 - row) * rowSize;
+                const dstRow = row * rowSize;
+                flipped.set(pixels.subarray(srcRow, srcRow + rowSize), dstRow);
+            }
+            return flipped;
+        }
+
+        // --- Export to GIF (complex capture with post-pro, using gl.readPixels) ---
         document.getElementById('exportBtn').addEventListener('click', async () => {
             const status = document.getElementById('status');
             status.textContent = '⏳ Capturing frames...';
@@ -588,32 +603,28 @@
 
             const totalFrames = 45; // 3 seconds at 15 fps
             const fps = 15;
-            const canvas = renderer.domElement;
+            const width = renderer.domElement.width;
+            const height = renderer.domElement.height;
             const frames = [];
 
             // Store original animation mode
             const originalMode = animMode;
-            // Use current animation
 
             for (let i = 0; i < totalFrames; i++) {
-                // Manually step time for consistent capture
-                const timeStep = i / fps;
-                // We'll rely on the animate loop's time, but we need to ensure it updates
-                // Instead, we directly set a uniform delta? We'll just run the loop.
-                // But to sync, we can call animate manually with a fixed delta.
-                // Simpler: run the normal animate and capture after each frame.
-                // We'll use a small delay.
-                
-                // Render with current animation (using real-time clock is fine, will produce varying frames)
+                // Render the scene (composer already includes bloom)
                 composer.render();
                 cssRenderer.render(scene, camera);
 
-                // Wait a bit for rendering
-                await new Promise(r => setTimeout(r, 30));
+                // Read pixels from WebGL context
+                const pixels = new Uint8Array(width * height * 4);
+                gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
 
-                const ctx = canvas.getContext('2d');
-                const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-                frames.push(imageData.data.slice());
+                // Flip vertically
+                const flipped = flipPixels(pixels, width, height);
+                frames.push(flipped);
+
+                // Small delay to allow UI to breathe (optional)
+                await new Promise(r => setTimeout(r, 20));
             }
 
             status.textContent = '⏳ Encoding GIF...';
@@ -629,7 +640,7 @@
                 }
                 const palette = quantize(rgb, 256);
                 const index = applyPalette(rgb, palette);
-                gif.writeFrame(index, canvas.width, canvas.height, { palette, delay: 1000/fps });
+                gif.writeFrame(index, width, height, { palette, delay: 1000/fps });
             }
             gif.finish();
 
@@ -657,20 +668,19 @@
             // Apply animations based on mode
             switch (animMode) {
                 case 'bounce':
-                    emojiGroup.position.y = Math.sin(t * 6) * 0.2 * intensity;
+                    emojiGroup.position.y = 1.2 + Math.sin(t * 6) * 0.2 * intensity;
                     break;
                 case 'spin':
                     emojiGroup.rotation.y += 0.01 * speed;
                     emojiGroup.rotation.x = Math.sin(t * 2) * 0.1 * intensity;
                     break;
                 case 'float':
-                    emojiGroup.position.y = Math.sin(t * 2) * 0.15 * intensity;
+                    emojiGroup.position.y = 1.2 + Math.sin(t * 2) * 0.15 * intensity;
                     emojiGroup.rotation.z = Math.sin(t * 1.5) * 0.05 * intensity;
                     break;
                 case 'explosive':
                     // Scale pulsing
                     emojiGroup.scale.setScalar(1 + Math.sin(t * 15) * 0.05 * intensity);
-                    // Also wiggle parts? We'll just scale for now.
                     break;
                 case 'morph':
                     // Simulate morph by changing eye positions
